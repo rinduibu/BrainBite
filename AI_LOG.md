@@ -1,6 +1,6 @@
 # BrainBite — AI Prompt & Verification Log
 
-**Student Name:** `<Your Full Name>`  
+**Student Name:** `Gian Carl S. Verano`  
 **Course:** ITMSD 1 (AY 2026–2027) — DOrSU FaCET  
 **Application Name:** BrainBite (*"Big lessons. Small bites. Smarter learning."*)  
 **Package ID:** `com.aistudio.brainbite.qwrtxz` (`minSdk 26`, `targetSdk 36`)  
