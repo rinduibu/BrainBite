@@ -32,7 +32,7 @@ data class ReviewerEntity(
     val latestQuizTotal: Int? = null
 ) {
     fun toDomain(): SavedReviewer = SavedReviewer(
-        id = id,
+        id = id.toString(),
         lessonTitle = lessonTitle,
         subject = subject,
         sourceNotes = sourceNotes,
@@ -52,7 +52,7 @@ data class ReviewerEntity(
 
     companion object {
         fun fromDomain(reviewer: SavedReviewer): ReviewerEntity = ReviewerEntity(
-            id = reviewer.id,
+            id = reviewer.id.toLongOrNull() ?: 0L,
             lessonTitle = reviewer.lessonTitle,
             subject = reviewer.subject,
             sourceNotes = reviewer.sourceNotes,
@@ -95,8 +95,8 @@ data class QuizAttemptEntity(
     val attemptedAtMillis: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): QuizAttemptRecord = QuizAttemptRecord(
-        id = id,
-        reviewerId = reviewerId,
+        id = id.toString(),
+        reviewerId = reviewerId.toString(),
         reviewerTitle = reviewerTitle,
         subject = subject,
         score = score,

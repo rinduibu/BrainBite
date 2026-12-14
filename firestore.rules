@@ -1,0 +1,158 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidReviewer(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.lessonTitle is string &&
+             data.lessonTitle.size() >= 1 &&
+             data.lessonTitle.size() <= 200 &&
+             data.subject is string &&
+             data.subject.size() >= 1 &&
+             data.subject.size() <= 120 &&
+             data.sourceNotes is string &&
+             data.sourceNotes.size() <= 50000 &&
+             data.languageCode in ['en', 'fil', 'ceb'] &&
+             data.difficultyCode in ['easy', 'medium', 'hard'] &&
+             data.summary is string &&
+             data.summary.size() >= 1 &&
+             data.summary.size() <= 10000 &&
+             data.simplifiedExplanation is string &&
+             data.simplifiedExplanation.size() >= 1 &&
+             data.simplifiedExplanation.size() <= 10000 &&
+             (!('missingInfoNote' in data) || (data.missingInfoNote is string && data.missingInfoNote.size() <= 2000)) &&
+             data.keyConcepts is list &&
+             data.keyConcepts.size() <= 30 &&
+             (data.keyConcepts.size() == 0 || data.keyConcepts[0] is map) &&
+             data.flashcards is list &&
+             data.flashcards.size() <= 60 &&
+             (data.flashcards.size() == 0 || data.flashcards[0] is map) &&
+             data.quizQuestions is list &&
+             data.quizQuestions.size() <= 40 &&
+             (data.quizQuestions.size() == 0 || data.quizQuestions[0] is map) &&
+             data.demoContent is bool &&
+             (!('latestQuizScore' in data) || (data.latestQuizScore is int && data.latestQuizScore >= 0 && data.latestQuizScore <= 1000)) &&
+             (!('latestQuizTotal' in data) || (data.latestQuizTotal is int && data.latestQuizTotal >= 1 && data.latestQuizTotal <= 1000));
+    }
+
+    function isValidQuizAttempt(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             isValidId(data.reviewerId) &&
+             data.reviewerTitle is string &&
+             data.reviewerTitle.size() >= 1 &&
+             data.reviewerTitle.size() <= 200 &&
+             data.subject is string &&
+             data.subject.size() >= 1 &&
+             data.subject.size() <= 120 &&
+             data.score is int &&
+             data.score >= 0 &&
+             data.score <= 1000 &&
+             data.totalQuestions is int &&
+             data.totalQuestions >= 1 &&
+             data.totalQuestions <= 1000 &&
+             data.score <= data.totalQuestions &&
+             data.percentage is int &&
+             data.percentage >= 0 &&
+             data.percentage <= 100;
+    }
+
+    match /users/{userId}/reviewers/{reviewerId} {
+      allow get: if isOwner(userId) && isValidId(reviewerId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(reviewerId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'lessonTitle', 'subject', 'sourceNotes',
+                         'languageCode', 'difficultyCode', 'summary',
+                         'simplifiedExplanation', 'keyConcepts', 'flashcards',
+                         'quizQuestions', 'demoContent', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'lessonTitle', 'subject', 'sourceNotes',
+                         'languageCode', 'difficultyCode', 'summary',
+                         'simplifiedExplanation', 'missingInfoNote',
+                         'keyConcepts', 'flashcards', 'quizQuestions',
+                         'demoContent', 'latestQuizScore', 'latestQuizTotal',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       isValidReviewer(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(reviewerId) &&
+                       isValidReviewer(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['flashcards', 'updatedAt']) ||
+                         incoming().diff(existing()).affectedKeys().hasOnly(['latestQuizScore', 'latestQuizTotal', 'updatedAt'])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(reviewerId);
+    }
+
+    match /users/{userId}/quizAttempts/{attemptId} {
+      allow get: if isOwner(userId) && isValidId(attemptId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(attemptId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'reviewerId', 'reviewerTitle', 'subject',
+                         'score', 'totalQuestions', 'percentage',
+                         'attemptedAt', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'reviewerId', 'reviewerTitle', 'subject',
+                         'score', 'totalQuestions', 'percentage',
+                         'attemptedAt', 'createdAt'
+                       ]) &&
+                       incoming().attemptedAt is timestamp &&
+                       incoming().attemptedAt <= request.time &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidQuizAttempt(incoming());
+
+      allow update: if false;
+
+      allow delete: if isOwner(userId) && isValidId(attemptId);
+    }
+  }
+}

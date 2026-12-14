@@ -46,7 +46,7 @@ data class GeneratedReviewer(
 )
 
 data class SavedReviewer(
-    val id: Long = 0L,
+    val id: String = "",
     val lessonTitle: String,
     val subject: String,
     val sourceNotes: String,
@@ -65,8 +65,8 @@ data class SavedReviewer(
 )
 
 data class QuizAttemptRecord(
-    val id: Long = 0L,
-    val reviewerId: Long,
+    val id: String = "",
+    val reviewerId: String,
     val reviewerTitle: String,
     val subject: String,
     val score: Int,

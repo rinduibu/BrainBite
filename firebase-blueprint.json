@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "Reviewer": {
+      "title": "Reviewer",
+      "description": "A user-owned AI-generated study reviewer containing summary, explanation, key concepts, flashcards, and quiz questions.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "lessonTitle": {
+          "type": "string",
+          "description": "Title of the lesson or study topic."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Academic subject or course name."
+        },
+        "sourceNotes": {
+          "type": "string",
+          "description": "Original pasted or imported lecture notes text."
+        },
+        "languageCode": {
+          "type": "string",
+          "enum": ["en", "fil", "ceb"],
+          "description": "Output language code (en, fil, ceb)."
+        },
+        "difficultyCode": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Study difficulty level (easy, medium, hard)."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Concise bulleted or paragraph lesson summary."
+        },
+        "simplifiedExplanation": {
+          "type": "string",
+          "description": "Beginner-friendly simplified explanation of the topic."
+        },
+        "missingInfoNote": {
+          "type": "string",
+          "description": "Optional note highlighting missing context in the source material."
+        },
+        "keyConcepts": {
+          "type": "array",
+          "description": "List of key concept maps (term, definition)."
+        },
+        "flashcards": {
+          "type": "array",
+          "description": "List of flashcard maps (cardId, question, answer, status)."
+        },
+        "quizQuestions": {
+          "type": "array",
+          "description": "List of multiple-choice quiz question maps (question, options, correctAnswerIndex, explanation)."
+        },
+        "demoContent": {
+          "type": "boolean",
+          "description": "Whether this reviewer originated from offline sample demo data."
+        },
+        "latestQuizScore": {
+          "type": "integer",
+          "description": "Optional score from the most recent quiz attempt."
+        },
+        "latestQuizTotal": {
+          "type": "integer",
+          "description": "Optional total question count from the most recent quiz attempt."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reviewer was saved (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reviewer was last updated (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "lessonTitle",
+        "subject",
+        "sourceNotes",
+        "languageCode",
+        "difficultyCode",
+        "summary",
+        "simplifiedExplanation",
+        "keyConcepts",
+        "flashcards",
+        "quizQuestions",
+        "demoContent",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "An immutable record of a completed practice quiz attempt by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "reviewerId": {
+          "type": "string",
+          "description": "Document ID of the associated Reviewer."
+        },
+        "reviewerTitle": {
+          "type": "string",
+          "description": "Snapshot title of the reviewed lesson."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject of the reviewed lesson."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Number of correct answers."
+        },
+        "totalQuestions": {
+          "type": "integer",
+          "description": "Total number of questions in the quiz."
+        },
+        "percentage": {
+          "type": "integer",
+          "description": "Percentage score from 0 to 100."
+        },
+        "attemptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the quiz attempt (clients must submit FieldValue.serverTimestamp())."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was created (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "reviewerId",
+        "reviewerTitle",
+        "subject",
+        "score",
+        "totalQuestions",
+        "percentage",
+        "attemptedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/reviewers/{reviewerId}": {
+      "schema": {
+        "$ref": "#/entities/Reviewer"
+      },
+      "description": "User-scoped study reviewers synced to Cloud Firestore."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": {
+        "$ref": "#/entities/QuizAttempt"
+      },
+      "description": "User-scoped practice quiz attempt history synced to Cloud Firestore."
+    }
+  }
+}

@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.model.QuizAttemptRecord
 import com.example.model.SavedReviewer
 import com.example.repository.StudyRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
@@ -17,16 +20,18 @@ data class HomeDashboardUiState(
     val averageQuizPercent: Int? = null,
     val recentReviewers: List<SavedReviewer> = emptyList(),
     val recentQuizAttempts: List<QuizAttemptRecord> = emptyList(),
-    val latestReviewer: SavedReviewer? = null
+    val latestReviewer: SavedReviewer? = null,
+    val errorMessage: String? = null
 )
 
 class HomeDashboardViewModel(
-    studyRepository: StudyRepository
+    studyRepository: StudyRepository,
+    userId: String
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeDashboardUiState> = combine(
-        studyRepository.allReviewers,
-        studyRepository.allQuizAttempts
+        studyRepository.observeAllReviewers(userId),
+        studyRepository.observeAllQuizAttempts(userId)
     ) { reviewers, attempts ->
         val avg = if (attempts.isNotEmpty()) {
             attempts.map { it.percentage }.average().toInt()
@@ -39,7 +44,19 @@ class HomeDashboardViewModel(
             averageQuizPercent = avg,
             recentReviewers = reviewers.take(4),
             recentQuizAttempts = attempts.take(4),
-            latestReviewer = reviewers.firstOrNull()
+            latestReviewer = reviewers.firstOrNull(),
+            errorMessage = null
+        )
+    }.catch { error ->
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        emit(
+            HomeDashboardUiState(
+                errorMessage = rootError.message ?: "Unable to sync your study dashboard."
+            )
         )
     }.stateIn(
         scope = viewModelScope,
@@ -48,11 +65,12 @@ class HomeDashboardViewModel(
     )
 
     class Factory(
-        private val studyRepository: StudyRepository
+        private val studyRepository: StudyRepository,
+        private val userId: String
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeDashboardViewModel(studyRepository) as T
+            return HomeDashboardViewModel(studyRepository, userId) as T
         }
     }
 }

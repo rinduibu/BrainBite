@@ -70,10 +70,10 @@ fun SavedReviewersScreen(
     onSearchQueryChange: (String) -> Unit,
     onLanguageFilterSelect: (StudyLanguage?) -> Unit,
     onCreateReviewerClick: () -> Unit,
-    onOpenReviewer: (Long) -> Unit,
-    onOpenFlashcards: (Long) -> Unit,
-    onRetakeQuiz: (Long) -> Unit,
-    onDeleteReviewer: (Long) -> Unit,
+    onOpenReviewer: (String) -> Unit,
+    onOpenFlashcards: (String) -> Unit,
+    onRetakeQuiz: (String) -> Unit,
+    onDeleteReviewer: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var pendingDeleteReviewer by remember { mutableStateOf<SavedReviewer?>(null) }
@@ -127,7 +127,7 @@ fun SavedReviewersScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "${uiState.totalCount} saved offline",
+                            text = "${uiState.totalCount} synced to cloud",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

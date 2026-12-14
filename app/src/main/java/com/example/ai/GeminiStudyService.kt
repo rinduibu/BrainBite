@@ -14,7 +14,9 @@ import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ResponseStoppedException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.SerializationException
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
@@ -27,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -35,11 +38,11 @@ private const val TAG = "GeminiStudyService"
 private const val PRIMARY_MODEL = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
 private const val TERTIARY_MODEL = "gemini-3.8-flash"
-private const val PRIMARY_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 18_000L
+private const val PRIMARY_TIMEOUT_MS = 19_000L
+private const val FALLBACK_TIMEOUT_MS = 20_000L
 private const val TERTIARY_TIMEOUT_MS = 18_000L
-private const val RETRY_BACKOFF_PRIMARY_MS = 1_200L
-private const val RETRY_BACKOFF_SECONDARY_MS = 1_500L
+private const val RETRY_BACKOFF_PRIMARY_MS = 1_000L
+private const val RETRY_BACKOFF_SECONDARY_MS = 1_200L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -54,6 +57,8 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "too many requests",
     "deadline exceeded",
 )
+
+internal class IncompleteReviewerException(message: String) : IllegalStateException(message)
 
 class GeminiStudyService {
 
@@ -74,7 +79,7 @@ class GeminiStudyService {
                             "definition" to Schema.string(description = "Student-friendly definition grounded in the notes")
                         )
                     ),
-                    description = "4 to 8 important key concepts and vocabulary terms"
+                    description = "4 to 6 important key concepts and vocabulary terms"
                 ),
                 "flashcards" to Schema.array(
                     items = Schema.obj(
@@ -83,7 +88,7 @@ class GeminiStudyService {
                             "answer" to Schema.string(description = "Back of card: concise answer or explanation")
                         )
                     ),
-                    description = "5 to 8 study flashcards"
+                    description = "5 to 6 study flashcards"
                 ),
                 "quizQuestions" to Schema.array(
                     items = Schema.obj(
@@ -97,7 +102,7 @@ class GeminiStudyService {
                             "explanation" to Schema.string(description = "Clear student-friendly explanation for why the correct answer is right")
                         )
                     ),
-                    description = "5 multiple-choice quiz questions with exactly 4 options each"
+                    description = "4 to 5 multiple-choice quiz questions with exactly 4 options each"
                 )
             ),
             optionalProperties = listOf("missingInfoNote")
@@ -229,8 +234,25 @@ class GeminiStudyService {
             text(promptText)
         }
 
+        val attachmentLabels = buildList {
+            if (attachedPdfs.isNotEmpty()) {
+                add("${attachedPdfs.size} PDF handout(s): ${attachedPdfs.joinToString { it.fileName }}")
+            }
+            if (attachedImages.isNotEmpty()) {
+                add("${attachedImages.size} attached photo note(s)")
+            }
+        }
+        val savedNotesSummary = when {
+            trimmedNotes.isNotBlank() && attachmentLabels.isNotEmpty() ->
+                "$trimmedNotes\n\n[+ ${attachmentLabels.joinToString(" and ")}]"
+            trimmedNotes.isNotBlank() -> trimmedNotes
+            attachmentLabels.isNotEmpty() ->
+                "[Generated from ${attachmentLabels.joinToString(" and ")}]"
+            else -> ""
+        }
+
         return try {
-            val jsonString = runWithFallback(
+            val parsed = runWithFallback(
                 models = listOf(
                     Triple(PRIMARY_MODEL, primaryReviewerModel, PRIMARY_TIMEOUT_MS),
                     Triple(FALLBACK_MODEL, fallbackReviewerModel, FALLBACK_TIMEOUT_MS),
@@ -246,38 +268,19 @@ class GeminiStudyService {
                         onProgressChars(buffer.length)
                     }
                 }
-                buffer.toString()
-            }
-
-            if (jsonString.isBlank()) {
-                return Result.failure(IllegalStateException("Gemini returned an empty response. Please try again."))
-            }
-
-            val attachmentLabels = buildList {
-                if (attachedPdfs.isNotEmpty()) {
-                    add("${attachedPdfs.size} PDF handout(s): ${attachedPdfs.joinToString { it.fileName }}")
+                val jsonString = buffer.toString().trim()
+                if (jsonString.isBlank()) {
+                    throw IncompleteReviewerException("Gemini returned an empty response.")
                 }
-                if (attachedImages.isNotEmpty()) {
-                    add("${attachedImages.size} attached photo note(s)")
-                }
+                parseReviewerJson(
+                    jsonString = jsonString,
+                    fallbackTitle = cleanTitle,
+                    subject = cleanSubject,
+                    sourceNotes = savedNotesSummary,
+                    language = language,
+                    difficulty = difficulty
+                )
             }
-            val savedNotesSummary = when {
-                trimmedNotes.isNotBlank() && attachmentLabels.isNotEmpty() ->
-                    "$trimmedNotes\n\n[+ ${attachmentLabels.joinToString(" and ")}]"
-                trimmedNotes.isNotBlank() -> trimmedNotes
-                attachmentLabels.isNotEmpty() ->
-                    "[Generated from ${attachmentLabels.joinToString(" and ")}]"
-                else -> ""
-            }
-
-            val parsed = parseReviewerJson(
-                jsonString = jsonString,
-                fallbackTitle = cleanTitle,
-                subject = cleanSubject,
-                sourceNotes = savedNotesSummary,
-                language = language,
-                difficulty = difficulty
-            )
             Result.success(parsed)
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Reviewer generation timed out", e)
@@ -285,7 +288,7 @@ class GeminiStudyService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Reviewer generation failed", e)
+            Log.e(TAG, "Reviewer generation failed: ${e::class.simpleName}: ${e.message}", e)
             Result.failure(Exception(mapFriendlyErrorMessage(e)))
         }
     }
@@ -308,7 +311,7 @@ class GeminiStudyService {
         """.trimIndent()
 
         return try {
-            val jsonString = runWithFallback(
+            val parsedCards = runWithFallback(
                 models = listOf(
                     Triple(PRIMARY_MODEL, primaryFlashcardsModel, PRIMARY_TIMEOUT_MS),
                     Triple(FALLBACK_MODEL, fallbackFlashcardsModel, FALLBACK_TIMEOUT_MS),
@@ -322,18 +325,11 @@ class GeminiStudyService {
                         buffer.append(delta)
                     }
                 }
-                buffer.toString()
-            }
-
-            val root = JSONObject(jsonString)
-            val cardsArray = root.optJSONArray("flashcards") ?: JSONArray()
-            val startId = existingQuestions.size + 1
-            val parsedCards = (0 until cardsArray.length()).mapNotNull { idx ->
-                val item = cardsArray.optJSONObject(idx) ?: return@mapNotNull null
-                val q = item.optString("question").trim()
-                val a = item.optString("answer").trim()
-                if (q.isEmpty() || a.isEmpty()) null
-                else FlashcardItem(id = startId + idx, question = q, answer = a)
+                val jsonString = buffer.toString().trim()
+                if (jsonString.isBlank()) {
+                    throw IncompleteReviewerException("Gemini returned empty flashcards JSON.")
+                }
+                parseFlashcardsJson(jsonString, startId = existingQuestions.size + 1)
             }
             if (parsedCards.isEmpty()) {
                 Result.failure(IllegalStateException("No flashcards could be generated from these notes."))
@@ -346,7 +342,7 @@ class GeminiStudyService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Flashcard generation failed", e)
+            Log.e(TAG, "Flashcard generation failed: ${e::class.simpleName}: ${e.message}", e)
             Result.failure(Exception(mapFriendlyErrorMessage(e)))
         }
     }
@@ -376,10 +372,9 @@ class GeminiStudyService {
 
         val notesBlock = if (hasTypedNotes) {
             """
-            Student's Typed Lesson Notes:
-            \"\"\"
+            <lesson_notes>
             $notes
-            \"\"\"
+            </lesson_notes>
             """.trimIndent()
         } else {
             "No typed notes were provided; rely strictly on the attached study file(s) and/or photo(s)."
@@ -398,89 +393,12 @@ class GeminiStudyService {
             - summary: 3 to 5 concise sentences summarizing the core ideas from the notes/photos.
             - simplifiedExplanation: A clear, warm, easy-to-follow explanation of difficult ideas from the notes/photos.
             - missingInfoNote: Mention any gaps or illegible/cut-off photo areas if incomplete; otherwise return "".
-            - keyConcepts: 4 to 8 key terms/concepts with clear definitions grounded in the materials.
-            - flashcards: 5 to 8 active-recall flashcards (question/term on front, concise answer on back).
-            - quizQuestions: 5 multiple-choice questions, each with EXACTLY 4 options, 1 correctAnswerIndex (0..3), and a clear explanation.
+            - keyConcepts: 4 to 6 key terms/concepts with concise definitions grounded in the materials.
+            - flashcards: 5 to 6 active-recall flashcards (question/term on front, concise answer on back).
+            - quizQuestions: 4 to 5 multiple-choice questions, each with EXACTLY 4 options, 1 correctAnswerIndex (0..3), and a clear explanation.
 
             $notesBlock
         """.trimIndent()
-    }
-
-    private fun parseReviewerJson(
-        jsonString: String,
-        fallbackTitle: String,
-        subject: String,
-        sourceNotes: String,
-        language: StudyLanguage,
-        difficulty: StudyDifficulty
-    ): GeneratedReviewer {
-        val root = JSONObject(jsonString)
-
-        val title = root.optString("lessonTitle").trim().ifBlank { fallbackTitle }
-        val summary = root.optString("summary").trim()
-        val simplified = root.optString("simplifiedExplanation").trim()
-        val missingNoteRaw = root.optString("missingInfoNote").trim()
-        val missingNote = missingNoteRaw.takeIf {
-            it.isNotBlank() && !it.equals("null", ignoreCase = true)
-        }
-
-        val conceptsArray = root.optJSONArray("keyConcepts") ?: JSONArray()
-        val keyConcepts = (0 until conceptsArray.length()).mapNotNull { i ->
-            val obj = conceptsArray.optJSONObject(i) ?: return@mapNotNull null
-            val term = obj.optString("term").trim()
-            val def = obj.optString("definition").trim()
-            if (term.isNotEmpty() && def.isNotEmpty()) KeyConcept(term, def) else null
-        }
-
-        val flashcardsArray = root.optJSONArray("flashcards") ?: JSONArray()
-        val flashcards = (0 until flashcardsArray.length()).mapNotNull { i ->
-            val obj = flashcardsArray.optJSONObject(i) ?: return@mapNotNull null
-            val q = obj.optString("question").trim()
-            val a = obj.optString("answer").trim()
-            if (q.isNotEmpty() && a.isNotEmpty()) FlashcardItem(id = i + 1, question = q, answer = a) else null
-        }
-
-        val quizArray = root.optJSONArray("quizQuestions") ?: JSONArray()
-        val quizQuestions = (0 until quizArray.length()).mapNotNull { i ->
-            val obj = quizArray.optJSONObject(i) ?: return@mapNotNull null
-            val q = obj.optString("question").trim()
-            val optsArray = obj.optJSONArray("options") ?: return@mapNotNull null
-            val options = (0 until optsArray.length()).map { idx ->
-                optsArray.optString(idx).trim()
-            }.filter { it.isNotEmpty() }
-
-            if (q.isEmpty() || options.size != 4) return@mapNotNull null
-            val rawIndex = obj.optInt("correctAnswerIndex", 0)
-            val safeIndex = rawIndex.coerceIn(0, 3)
-            val explanation = obj.optString("explanation").trim()
-                .ifBlank { "The correct answer is \"${options[safeIndex]}\"." }
-
-            QuizQuestion(
-                question = q,
-                options = options,
-                correctAnswerIndex = safeIndex,
-                explanation = explanation
-            )
-        }
-
-        if (summary.isBlank() || simplified.isBlank() || (keyConcepts.isEmpty() && flashcards.isEmpty() && quizQuestions.isEmpty())) {
-            throw IllegalStateException("Gemini returned an incomplete study reviewer. Please tap Retry.")
-        }
-
-        return GeneratedReviewer(
-            lessonTitle = title,
-            subject = subject,
-            sourceNotes = sourceNotes,
-            language = language,
-            difficulty = difficulty,
-            summary = summary,
-            simplifiedExplanation = simplified,
-            missingInfoNote = missingNote,
-            keyConcepts = keyConcepts,
-            flashcards = flashcards,
-            quizQuestions = quizQuestions,
-            isDemoContent = false
-        )
     }
 
     private suspend fun <T> runWithFallback(
@@ -505,11 +423,11 @@ class GeminiStudyService {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!hasNext || !isTransientAiFailure(e)) {
+                if (!hasNext || !isRecoverableAttemptFailure(e)) {
                     throw e
                 }
                 lastError = e
-                Log.w(TAG, "Model $modelName hit transient error (${e.message}); falling back", e)
+                Log.w(TAG, "Model $modelName failed (${e::class.simpleName}: ${e.message}); falling back", e)
             }
 
             if (hasNext) {
@@ -522,7 +440,7 @@ class GeminiStudyService {
         throw lastError ?: IllegalStateException("All Gemini models failed to respond.")
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
+    private fun isRecoverableAttemptFailure(e: Exception): Boolean {
         val chain = generateSequence<Throwable>(e) { it.cause }.toList()
         val combinedMessage = chain.mapNotNull { it.message }.joinToString(" ").lowercase()
 
@@ -530,12 +448,16 @@ class GeminiStudyService {
             return false
         }
 
-        val hasTransientType = chain.any { cause ->
+        val hasRecoverableType = chain.any { cause ->
             cause is RequestTimeoutException ||
                 cause is QuotaExceededException ||
-                cause is SocketTimeoutException
+                cause is SocketTimeoutException ||
+                cause is ResponseStoppedException ||
+                cause is SerializationException ||
+                cause is JSONException ||
+                cause is IncompleteReviewerException
         }
-        if (hasTransientType) {
+        if (hasRecoverableType) {
             return true
         }
 
@@ -554,6 +476,10 @@ class GeminiStudyService {
         val lower = chain.mapNotNull { it.message }.joinToString(" ").lowercase()
         val hasQuota = chain.any { it is QuotaExceededException }
         val hasNetworkIo = chain.any { it is IOException }
+        val hasResponseStopped = chain.any { it is ResponseStoppedException }
+        val hasParseFailure = chain.any {
+            it is JSONException || it is SerializationException || it is IncompleteReviewerException
+        }
         return when {
             hasQuota || "429" in lower || "quota" in lower || "rate limit" in lower || "too many requests" in lower ->
                 "Gemini AI usage limit reached right now. Please wait a moment and tap Retry, or explore Demo Mode offline."
@@ -563,10 +489,106 @@ class GeminiStudyService {
                 "App verification error (App Check). Please reopen the app or check Firebase configuration."
             hasNetworkIo || "unable to resolve host" in lower || "network" in lower || "connect" in lower ->
                 "No internet connection detected. Connect to Wi-Fi or mobile data to generate with Gemini, or open Demo Mode / saved reviewers offline."
-            "json" in lower || "incomplete" in lower ->
+            hasResponseStopped ->
+                "The AI response reached its length limit before finishing. Please tap Retry or try shorter notes."
+            hasParseFailure || "json" in lower || "incomplete" in lower ->
                 "BrainBite received an incomplete AI response. Please tap Retry."
             else ->
                 e.localizedMessage ?: "Something went wrong while generating your reviewer. Please try again."
+        }
+    }
+
+    companion object {
+        internal fun parseFlashcardsJson(jsonString: String, startId: Int): List<FlashcardItem> {
+            val root = JSONObject(jsonString.trim())
+            val cardsArray = root.optJSONArray("flashcards") ?: JSONArray()
+            return (0 until cardsArray.length()).mapNotNull { idx ->
+                val item = cardsArray.optJSONObject(idx) ?: return@mapNotNull null
+                val q = item.optString("question").trim()
+                val a = item.optString("answer").trim()
+                if (q.isEmpty() || a.isEmpty()) null
+                else FlashcardItem(id = startId + idx, question = q, answer = a)
+            }
+        }
+
+        internal fun parseReviewerJson(
+            jsonString: String,
+            fallbackTitle: String,
+            subject: String,
+            sourceNotes: String,
+            language: StudyLanguage,
+            difficulty: StudyDifficulty
+        ): GeneratedReviewer {
+            val root = JSONObject(jsonString.trim())
+
+            val title = root.optString("lessonTitle").trim().ifBlank { fallbackTitle }
+            val summaryRaw = root.optString("summary").trim()
+            val simplifiedRaw = root.optString("simplifiedExplanation").trim()
+            val missingNoteRaw = root.optString("missingInfoNote").trim()
+            val missingNote = missingNoteRaw.takeIf {
+                it.isNotBlank() && !it.equals("null", ignoreCase = true)
+            }
+
+            val conceptsArray = root.optJSONArray("keyConcepts") ?: JSONArray()
+            val keyConcepts = (0 until conceptsArray.length()).mapNotNull { i ->
+                val obj = conceptsArray.optJSONObject(i) ?: return@mapNotNull null
+                val term = obj.optString("term").trim()
+                val def = obj.optString("definition").trim()
+                if (term.isNotEmpty() && def.isNotEmpty()) KeyConcept(term, def) else null
+            }
+
+            val flashcardsArray = root.optJSONArray("flashcards") ?: JSONArray()
+            val flashcards = (0 until flashcardsArray.length()).mapNotNull { i ->
+                val obj = flashcardsArray.optJSONObject(i) ?: return@mapNotNull null
+                val q = obj.optString("question").trim()
+                val a = obj.optString("answer").trim()
+                if (q.isNotEmpty() && a.isNotEmpty()) FlashcardItem(id = i + 1, question = q, answer = a) else null
+            }
+
+            val quizArray = root.optJSONArray("quizQuestions") ?: JSONArray()
+            val quizQuestions = (0 until quizArray.length()).mapNotNull { i ->
+                val obj = quizArray.optJSONObject(i) ?: return@mapNotNull null
+                val q = obj.optString("question").trim()
+                val optsArray = obj.optJSONArray("options") ?: return@mapNotNull null
+                val options = (0 until optsArray.length()).map { idx ->
+                    optsArray.optString(idx).trim()
+                }.filter { it.isNotEmpty() }
+
+                if (q.isEmpty() || options.size != 4) return@mapNotNull null
+                val rawIndex = obj.optInt("correctAnswerIndex", 0)
+                val safeIndex = rawIndex.coerceIn(0, 3)
+                val explanation = obj.optString("explanation").trim()
+                    .ifBlank { "The correct answer is \"${options[safeIndex]}\"." }
+
+                QuizQuestion(
+                    question = q,
+                    options = options,
+                    correctAnswerIndex = safeIndex,
+                    explanation = explanation
+                )
+            }
+
+            val summary = summaryRaw.ifBlank { simplifiedRaw }
+            val simplified = simplifiedRaw.ifBlank { summaryRaw }
+
+            if (summary.isBlank() || (keyConcepts.isEmpty() && flashcards.isEmpty() && quizQuestions.isEmpty())) {
+                throw IncompleteReviewerException("Gemini returned an incomplete study reviewer. Please tap Retry.")
+            }
+
+            return GeneratedReviewer(
+                lessonTitle = title,
+                subject = subject,
+                sourceNotes = sourceNotes,
+                language = language,
+                difficulty = difficulty,
+                summary = summary,
+                simplifiedExplanation = simplified,
+                missingInfoNote = missingNote,
+                keyConcepts = keyConcepts,
+                flashcards = flashcards,
+                quizQuestions = quizQuestions,
+                isDemoContent = false
+            )
         }
     }
 }

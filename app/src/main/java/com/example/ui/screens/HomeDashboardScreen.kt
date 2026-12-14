@@ -60,9 +60,9 @@ import com.example.viewmodel.HomeDashboardUiState
 fun HomeDashboardScreen(
     uiState: HomeDashboardUiState,
     onCreateReviewerClick: () -> Unit,
-    onOpenReviewer: (Long) -> Unit,
-    onQuickFlashcards: (Long) -> Unit,
-    onQuickQuiz: (Long) -> Unit,
+    onOpenReviewer: (String) -> Unit,
+    onQuickFlashcards: (String) -> Unit,
+    onQuickQuiz: (String) -> Unit,
     onViewAllReviewers: () -> Unit,
     onTrySampleDemo: () -> Unit,
     modifier: Modifier = Modifier
