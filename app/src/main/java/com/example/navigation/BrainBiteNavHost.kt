@@ -25,22 +25,15 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -53,9 +46,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.BrainBiteContainer
-import com.example.firebase.signOut
 import com.example.model.ThemePreference
-import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreateReviewerScreen
 import com.example.ui.screens.FlashcardsScreen
 import com.example.ui.screens.HomeDashboardScreen
@@ -69,10 +60,6 @@ import com.example.viewmodel.AppPreferencesViewModel
 import com.example.viewmodel.HomeDashboardViewModel
 import com.example.viewmodel.SavedReviewersViewModel
 import com.example.viewmodel.StudyWorkspaceViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.auth
 
 private data class TopLevelNavItem(
     val route: String,
@@ -121,26 +108,8 @@ fun BrainBiteApp(container: BrainBiteContainer) {
         ThemePreference.SYSTEM -> isSystemInDarkTheme()
     }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
-        }
-    }
-
     BrainBiteTheme(darkTheme = isDarkTheme) {
-        val activeUser = currentUser
-        if (activeUser == null) {
-            AuthScreen(
-                onAuthSuccess = {
-                    currentUser = Firebase.auth.currentUser
-                }
-            )
-        } else if (onboardingCompleted == null) {
+        if (onboardingCompleted == null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -148,34 +117,25 @@ fun BrainBiteApp(container: BrainBiteContainer) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else {
-            key(activeUser.uid) {
-                AuthenticatedBrainBiteContent(
-                    container = container,
-                    currentUser = activeUser,
-                    onboardingCompleted = onboardingCompleted == true,
-                    preferredLanguage = preferredLanguage,
-                    themePreference = themePreference,
-                    preferencesViewModel = preferencesViewModel
-                )
-            }
+            BrainBiteContent(
+                container = container,
+                onboardingCompleted = onboardingCompleted == true,
+                preferredLanguage = preferredLanguage,
+                themePreference = themePreference,
+                preferencesViewModel = preferencesViewModel
+            )
         }
     }
 }
 
 @Composable
-private fun AuthenticatedBrainBiteContent(
+private fun BrainBiteContent(
     container: BrainBiteContainer,
-    currentUser: FirebaseUser,
     onboardingCompleted: Boolean,
     preferredLanguage: com.example.model.StudyLanguage,
     themePreference: ThemePreference,
     preferencesViewModel: AppPreferencesViewModel
 ) {
-    val uid = currentUser.uid
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     val startDestination = if (onboardingCompleted) {
         BrainBiteRoutes.ROUTE_HOME
     } else {
@@ -184,16 +144,13 @@ private fun AuthenticatedBrainBiteContent(
 
     val navController = rememberNavController()
     val homeViewModel: HomeDashboardViewModel = viewModel(
-        key = "home_$uid",
-        factory = HomeDashboardViewModel.Factory(container.studyRepository, uid)
+        factory = HomeDashboardViewModel.Factory(container.studyRepository)
     )
     val workspaceViewModel: StudyWorkspaceViewModel = viewModel(
-        key = "workspace_$uid",
-        factory = StudyWorkspaceViewModel.Factory(container.studyRepository, uid)
+        factory = StudyWorkspaceViewModel.Factory(container.studyRepository)
     )
     val savedViewModel: SavedReviewersViewModel = viewModel(
-        key = "saved_$uid",
-        factory = SavedReviewersViewModel.Factory(container.studyRepository, uid)
+        factory = SavedReviewersViewModel.Factory(container.studyRepository)
     )
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
@@ -358,14 +315,9 @@ private fun AuthenticatedBrainBiteContent(
                         SettingsScreen(
                             preferredLanguage = preferredLanguage,
                             themePreference = themePreference,
-                            userDisplayName = currentUser.displayName,
-                            userEmail = currentUser.email,
                             onSelectLanguage = preferencesViewModel::setPreferredLanguage,
                             onSelectTheme = preferencesViewModel::setThemePreference,
-                            onClearStudyHistory = savedViewModel::clearAllHistory,
-                            onSignOut = {
-                                signOut(credentialManager = credentialManager, scope = scope)
-                            }
+                            onClearStudyHistory = savedViewModel::clearAllHistory
                         )
                     }
 

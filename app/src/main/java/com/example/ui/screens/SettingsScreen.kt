@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
@@ -66,16 +64,12 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     preferredLanguage: StudyLanguage,
     themePreference: ThemePreference,
-    userDisplayName: String?,
-    userEmail: String?,
     onSelectLanguage: (StudyLanguage) -> Unit,
     onSelectTheme: (ThemePreference) -> Unit,
     onClearStudyHistory: () -> Unit,
-    onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
-    var showSignOutDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -84,7 +78,7 @@ fun SettingsScreen(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear All Study History?") },
             text = {
-                Text("This permanently deletes all saved reviewers and quiz scores from your BrainBite cloud account.")
+                Text("This permanently deletes all saved reviewers and quiz scores stored on this device.")
             },
             confirmButton = {
                 Button(
@@ -111,31 +105,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showSignOutDialog) {
-        AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            title = { Text("Sign Out?") },
-            text = {
-                Text("Your saved reviewers and quiz scores remain safely stored in Cloud Firestore and will sync when you sign back in.")
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showSignOutDialog = false
-                        onSignOut()
-                    }
-                ) {
-                    Text("Sign Out")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
-
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -153,62 +122,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-            }
-
-            // Account & Cloud Sync
-            item {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccountCircle,
-                                contentDescription = "Signed-in account",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = userEmail?.takeIf { it.isNotBlank() } ?: "Synced with Cloud Firestore",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { showSignOutDialog = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("sign_out_button"),
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Sign Out")
-                        }
-                    }
-                }
             }
 
             // Preferred Language
@@ -327,12 +240,12 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Gemini AI & Cloud Security",
+                                text = "Gemini AI & Security",
                                 style = MaterialTheme.typography.titleMedium
                             )
                         }
                         Text(
-                            text = "BrainBite connects to Google Gemini models through Firebase AI Logic and Firebase App Check, and syncs study decks privately to your Google account in Cloud Firestore.",
+                            text = "BrainBite connects to Google Gemini models through Firebase AI Logic and Firebase App Check, and stores your saved reviewers and quiz scores locally on your device for offline study.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -365,7 +278,7 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Remove all saved reviewers and quiz attempt scores from your account",
+                                    text = "Remove all saved reviewers and quiz attempt scores from this device",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

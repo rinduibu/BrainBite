@@ -1,18 +1,15 @@
 package com.example.data
 
 import android.content.Context
-import com.example.R
 import com.example.ai.GeminiStudyService
+import com.example.database.BrainBiteDatabase
 import com.example.repository.StudyRepository
-import com.google.firebase.firestore.FirebaseFirestore
 
 class BrainBiteContainer(context: Context) {
     private val appContext = context.applicationContext
 
-    private val firestoreDb: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(
-            appContext.getString(R.string.firestore_database_id)
-        )
+    private val database: BrainBiteDatabase by lazy {
+        BrainBiteDatabase.getInstance(appContext)
     }
 
     val userPreferencesRepository: UserPreferencesRepository by lazy {
@@ -22,7 +19,8 @@ class BrainBiteContainer(context: Context) {
     val studyRepository: StudyRepository by lazy {
         StudyRepository(
             context = appContext,
-            db = firestoreDb,
+            reviewerDao = database.reviewerDao(),
+            quizAttemptDao = database.quizAttemptDao(),
             geminiService = GeminiStudyService()
         )
     }

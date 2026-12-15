@@ -4,14 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import com.example.R
 import com.example.ai.GeminiStudyService
 import com.example.ai.SampleStudyData
-import com.example.firebase.FirestoreQuizAttempt
-import com.example.firebase.FirestoreReviewer
-import com.example.firebase.FirestoreStudyMapper
-import com.example.firebase.OperationType
-import com.example.firebase.handleFirestoreError
+import com.example.database.QuizAttemptDao
+import com.example.database.QuizAttemptEntity
+import com.example.database.ReviewerDao
+import com.example.database.ReviewerEntity
 import com.example.model.FlashcardItem
 import com.example.model.GeneratedReviewer
 import com.example.model.PdfAttachment
@@ -19,122 +17,35 @@ import com.example.model.QuizAttemptRecord
 import com.example.model.SavedReviewer
 import com.example.model.StudyDifficulty
 import com.example.model.StudyLanguage
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentReference
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
 
 class StudyRepository(
     private val context: Context,
-    private val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.applicationContext.getString(R.string.firestore_database_id)
-    ),
+    private val reviewerDao: ReviewerDao,
+    private val quizAttemptDao: QuizAttemptDao,
     private val geminiService: GeminiStudyService = GeminiStudyService()
 ) {
-    private val auth = Firebase.auth
 
-    private fun requireUserId(expectedUserId: String? = null): String {
-        val currentUid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-        if (expectedUserId != null && currentUid != expectedUserId) {
-            throw IllegalStateException("Authenticated user changed during Firestore operation.")
+    fun observeAllReviewers(): Flow<List<SavedReviewer>> =
+        reviewerDao.observeAllReviewers().map { entities ->
+            entities.map { it.toDomain() }
         }
-        return currentUid
-    }
 
-    private fun reviewersCollection(uid: String) =
-        db.collection("users").document(uid).collection("reviewers")
+    fun observeAllQuizAttempts(): Flow<List<QuizAttemptRecord>> =
+        quizAttemptDao.observeAllAttempts().map { entities ->
+            entities.map { it.toDomain() }
+        }
 
-    private fun quizAttemptsCollection(uid: String) =
-        db.collection("users").document(uid).collection("quizAttempts")
-
-    fun observeAllReviewers(userId: String): Flow<List<SavedReviewer>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/reviewers"
-        emitAll(
-            reviewersCollection(uid)
-                .orderBy("createdAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(
-                            FirestoreReviewer::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )?.toDomain()
-                    }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    fun observeAllQuizAttempts(userId: String): Flow<List<QuizAttemptRecord>> = flow {
-        val uid = requireUserId(userId)
-        val path = "users/$uid/quizAttempts"
-        emitAll(
-            quizAttemptsCollection(uid)
-                .orderBy("attemptedAt", Query.Direction.DESCENDING)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        doc.toObject(
-                            FirestoreQuizAttempt::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )?.toDomain()
-                    }
-                }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
-    suspend fun getReviewerById(userId: String, id: String): Result<SavedReviewer?> {
-        var docPath = "users/$userId/reviewers/$id"
+    suspend fun getReviewerById(id: String): Result<SavedReviewer?> {
         return try {
-            val uid = requireUserId(userId)
-            require(id.isNotBlank()) { "Reviewer ID must not be blank." }
-            val docRef = reviewersCollection(uid).document(id)
-            docPath = docRef.path
-            val snapshot = docRef.get().await()
-            val reviewer = snapshot.toObject(
-                FirestoreReviewer::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            )?.toDomain()
-            Result.success(reviewer)
+            val longId = id.toLongOrNull()
+                ?: return Result.success(null)
+            Result.success(reviewerDao.getReviewerById(longId)?.toDomain())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.GET, docPath)
             Result.failure(e)
         }
     }
@@ -198,147 +109,102 @@ class StudyRepository(
         )
     }
 
-    suspend fun saveGeneratedReviewer(
-        userId: String,
-        generated: GeneratedReviewer
-    ): Result<String> {
-        var docPath = "users/$userId/reviewers"
+    suspend fun saveGeneratedReviewer(generated: GeneratedReviewer): Result<String> {
         return try {
-            val uid = requireUserId(userId)
-            val docRef = reviewersCollection(uid).document()
-            docPath = docRef.path
-            val payload = FirestoreStudyMapper.toReviewerCreatePayload(uid, generated)
-            docRef.set(payload).await()
-            Result.success(docRef.id)
+            val entity = ReviewerEntity(
+                lessonTitle = generated.lessonTitle,
+                subject = generated.subject,
+                sourceNotes = generated.sourceNotes,
+                languageCode = generated.language.code,
+                difficultyCode = generated.difficulty.code,
+                summary = generated.summary,
+                simplifiedExplanation = generated.simplifiedExplanation,
+                missingInfoNote = generated.missingInfoNote,
+                keyConcepts = generated.keyConcepts,
+                flashcards = generated.flashcards,
+                quizQuestions = generated.quizQuestions,
+                isDemoContent = generated.isDemoContent,
+                createdAtMillis = System.currentTimeMillis()
+            )
+            val id = reviewerDao.insertReviewer(entity)
+            Result.success(id.toString())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun updateFlashcards(
-        userId: String,
         reviewerId: String,
         flashcards: List<FlashcardItem>
     ): Result<Unit> {
-        var docPath = "users/$userId/reviewers/$reviewerId"
         return try {
-            val uid = requireUserId(userId)
-            require(reviewerId.isNotBlank()) { "Reviewer ID must not be blank for update." }
-            val docRef = reviewersCollection(uid).document(reviewerId)
-            docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "flashcards" to FirestoreStudyMapper.toFlashcardMaps(flashcards),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val longId = reviewerId.toLongOrNull()
+                ?: return Result.failure(IllegalArgumentException("Invalid reviewer ID."))
+            reviewerDao.updateFlashcards(longId, flashcards)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
 
     suspend fun recordQuizAttempt(
-        userId: String,
         reviewer: SavedReviewer,
         score: Int,
         totalQuestions: Int
     ): Result<Unit> {
-        var opPath = "users/$userId/quizAttempts"
         return try {
-            val uid = requireUserId(userId)
-            require(reviewer.id.isNotBlank()) { "Reviewer ID must not be blank." }
+            val longId = reviewer.id.toLongOrNull()
+                ?: return Result.failure(IllegalArgumentException("Invalid reviewer ID."))
             val safeTotal = totalQuestions.coerceAtLeast(1)
             val safeScore = score.coerceIn(0, safeTotal)
             val percentage = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
 
-            val attemptRef = quizAttemptsCollection(uid).document()
-            val reviewerRef = reviewersCollection(uid).document(reviewer.id)
-            opPath = attemptRef.path
-
-            val attemptPayload = FirestoreStudyMapper.toQuizAttemptCreatePayload(
-                userId = uid,
-                reviewerId = reviewer.id,
-                reviewerTitle = reviewer.lessonTitle,
-                subject = reviewer.subject,
-                score = safeScore,
-                totalQuestions = safeTotal,
-                percentage = percentage
-            )
-
-            val batch = db.batch()
-            batch.set(attemptRef, attemptPayload)
-            batch.update(
-                reviewerRef,
-                mapOf(
-                    "latestQuizScore" to safeScore,
-                    "latestQuizTotal" to safeTotal,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            quizAttemptDao.insertAttempt(
+                QuizAttemptEntity(
+                    reviewerId = longId,
+                    reviewerTitle = reviewer.lessonTitle,
+                    subject = reviewer.subject,
+                    score = safeScore,
+                    totalQuestions = safeTotal,
+                    percentage = percentage,
+                    attemptedAtMillis = System.currentTimeMillis()
                 )
             )
-            batch.commit().await()
+            reviewerDao.updateLatestQuizScore(longId, safeScore, safeTotal)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, opPath)
             Result.failure(e)
         }
     }
 
-    suspend fun deleteReviewer(userId: String, id: String): Result<Unit> {
-        var docPath = "users/$userId/reviewers/$id"
+    suspend fun deleteReviewer(id: String): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            require(id.isNotBlank()) { "Reviewer ID must not be blank for deletion." }
-            val reviewerRef = reviewersCollection(uid).document(id)
-            docPath = reviewerRef.path
-
-            val attemptSnapshots = quizAttemptsCollection(uid)
-                .whereEqualTo("reviewerId", id)
-                .get()
-                .await()
-
-            val refsToDelete = attemptSnapshots.documents.map { it.reference } + reviewerRef
-            deleteInBatches(refsToDelete)
+            val longId = id.toLongOrNull()
+                ?: return Result.failure(IllegalArgumentException("Invalid reviewer ID."))
+            reviewerDao.deleteReviewerById(longId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
 
-    suspend fun clearAllStudyHistory(userId: String): Result<Unit> {
-        val path = "users/$userId/reviewers"
+    suspend fun clearAllStudyHistory(): Result<Unit> {
         return try {
-            val uid = requireUserId(userId)
-            val attempts = quizAttemptsCollection(uid).get().await()
-            val reviewers = reviewersCollection(uid).get().await()
-            val allRefs = attempts.documents.map { it.reference } + reviewers.documents.map { it.reference }
-            deleteInBatches(allRefs)
+            quizAttemptDao.deleteAllAttempts()
+            reviewerDao.deleteAllReviewers()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
-        }
-    }
-
-    private suspend fun deleteInBatches(refs: List<DocumentReference>) {
-        if (refs.isEmpty()) return
-        refs.chunked(450).forEach { chunk ->
-            val batch = db.batch()
-            chunk.forEach { ref -> batch.delete(ref) }
-            batch.commit().await()
         }
     }
 }

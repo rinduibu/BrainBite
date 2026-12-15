@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.model.SavedReviewer
 import com.example.model.StudyLanguage
 import com.example.repository.StudyRepository
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,8 +24,7 @@ data class SavedReviewersUiState(
 )
 
 class SavedReviewersViewModel(
-    private val studyRepository: StudyRepository,
-    private val userId: String
+    private val studyRepository: StudyRepository
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -34,7 +32,7 @@ class SavedReviewersViewModel(
     private val actionError = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<SavedReviewersUiState> = combine(
-        studyRepository.observeAllReviewers(userId),
+        studyRepository.observeAllReviewers(),
         searchQuery,
         languageFilter,
         actionError
@@ -55,16 +53,12 @@ class SavedReviewersViewModel(
             errorMessage = err
         )
     }.catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
+        if (error is CancellationException) throw error
         emit(
             SavedReviewersUiState(
                 searchQuery = searchQuery.value,
                 selectedLanguageFilter = languageFilter.value,
-                errorMessage = rootError.message ?: "Unable to load saved reviewers."
+                errorMessage = error.message ?: "Unable to load saved reviewers."
             )
         )
     }.stateIn(
@@ -87,7 +81,7 @@ class SavedReviewersViewModel(
 
     fun deleteReviewer(id: String) {
         viewModelScope.launch {
-            studyRepository.deleteReviewer(userId, id).onFailure { err ->
+            studyRepository.deleteReviewer(id).onFailure { err ->
                 actionError.value = err.localizedMessage ?: "Failed to delete reviewer."
             }
         }
@@ -95,19 +89,18 @@ class SavedReviewersViewModel(
 
     fun clearAllHistory() {
         viewModelScope.launch {
-            studyRepository.clearAllStudyHistory(userId).onFailure { err ->
+            studyRepository.clearAllStudyHistory().onFailure { err ->
                 actionError.value = err.localizedMessage ?: "Failed to clear study history."
             }
         }
     }
 
     class Factory(
-        private val studyRepository: StudyRepository,
-        private val userId: String
+        private val studyRepository: StudyRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SavedReviewersViewModel(studyRepository, userId) as T
+            return SavedReviewersViewModel(studyRepository) as T
         }
     }
 }

@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.model.QuizAttemptRecord
 import com.example.model.SavedReviewer
 import com.example.repository.StudyRepository
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,13 +24,12 @@ data class HomeDashboardUiState(
 )
 
 class HomeDashboardViewModel(
-    studyRepository: StudyRepository,
-    userId: String
+    studyRepository: StudyRepository
 ) : ViewModel() {
 
     val uiState: StateFlow<HomeDashboardUiState> = combine(
-        studyRepository.observeAllReviewers(userId),
-        studyRepository.observeAllQuizAttempts(userId)
+        studyRepository.observeAllReviewers(),
+        studyRepository.observeAllQuizAttempts()
     ) { reviewers, attempts ->
         val avg = if (attempts.isNotEmpty()) {
             attempts.map { it.percentage }.average().toInt()
@@ -48,14 +46,10 @@ class HomeDashboardViewModel(
             errorMessage = null
         )
     }.catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        val rootError = firestoreError ?: error
+        if (error is CancellationException) throw error
         emit(
             HomeDashboardUiState(
-                errorMessage = rootError.message ?: "Unable to sync your study dashboard."
+                errorMessage = error.message ?: "Unable to load your study dashboard."
             )
         )
     }.stateIn(
@@ -65,12 +59,11 @@ class HomeDashboardViewModel(
     )
 
     class Factory(
-        private val studyRepository: StudyRepository,
-        private val userId: String
+        private val studyRepository: StudyRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeDashboardViewModel(studyRepository, userId) as T
+            return HomeDashboardViewModel(studyRepository) as T
         }
     }
 }

@@ -127,7 +127,7 @@ fun SavedReviewersScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "${uiState.totalCount} synced to cloud",
+                            text = "${uiState.totalCount} saved offline",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

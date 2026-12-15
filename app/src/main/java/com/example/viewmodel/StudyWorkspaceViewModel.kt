@@ -75,8 +75,7 @@ data class CreateFormState(
 )
 
 class StudyWorkspaceViewModel(
-    private val studyRepository: StudyRepository,
-    private val userId: String
+    private val studyRepository: StudyRepository
 ) : ViewModel() {
 
     private val _formState = MutableStateFlow(CreateFormState())
@@ -373,13 +372,13 @@ class StudyWorkspaceViewModel(
         if (session.isSaved && !session.savedId.isNullOrBlank()) return
 
         viewModelScope.launch {
-            studyRepository.saveGeneratedReviewer(userId, session.reviewer)
+            studyRepository.saveGeneratedReviewer(session.reviewer)
                 .onSuccess { id ->
                     _activeSession.update { current ->
                         current?.copy(
                             savedId = id,
                             isSaved = true,
-                            actionMessage = "Reviewer saved to Cloud Reviewers!"
+                            actionMessage = "Reviewer saved for offline study!"
                         )
                     }
                 }
@@ -399,7 +398,7 @@ class StudyWorkspaceViewModel(
         if (existing?.savedId == reviewerId && existing.isSaved) return
 
         viewModelScope.launch {
-            studyRepository.getReviewerById(userId, reviewerId)
+            studyRepository.getReviewerById(reviewerId)
                 .onSuccess { saved ->
                     if (saved != null) {
                         _activeSession.value = ActiveReviewerSession(
@@ -436,7 +435,7 @@ class StudyWorkspaceViewModel(
                 val merged = session.reviewer.flashcards + extraCards
                 val updatedReviewer = session.reviewer.copy(flashcards = merged)
                 session.savedId?.takeIf { it.isNotBlank() }?.let { id ->
-                    studyRepository.updateFlashcards(userId, id, merged)
+                    studyRepository.updateFlashcards(id, merged)
                 }
                 _activeSession.update {
                     it?.copy(
@@ -467,7 +466,7 @@ class StudyWorkspaceViewModel(
         val savedId = session.savedId
         if (!savedId.isNullOrBlank() && session.isSaved) {
             viewModelScope.launch {
-                studyRepository.updateFlashcards(userId, savedId, cards)
+                studyRepository.updateFlashcards(savedId, cards)
             }
         }
     }
@@ -476,7 +475,7 @@ class StudyWorkspaceViewModel(
         val session = _activeSession.value ?: return
         viewModelScope.launch {
             val resolvedId = session.savedId?.takeIf { it.isNotBlank() }
-                ?: studyRepository.saveGeneratedReviewer(userId, session.reviewer).getOrNull()
+                ?: studyRepository.saveGeneratedReviewer(session.reviewer).getOrNull()
                 ?: return@launch
 
             val savedReviewer = SavedReviewer(
@@ -494,7 +493,7 @@ class StudyWorkspaceViewModel(
                 quizQuestions = session.reviewer.quizQuestions,
                 isDemoContent = session.reviewer.isDemoContent
             )
-            studyRepository.recordQuizAttempt(userId, savedReviewer, score, totalQuestions)
+            studyRepository.recordQuizAttempt(savedReviewer, score, totalQuestions)
             _activeSession.update {
                 it?.copy(
                     savedId = resolvedId,
@@ -538,12 +537,11 @@ class StudyWorkspaceViewModel(
     )
 
     class Factory(
-        private val studyRepository: StudyRepository,
-        private val userId: String
+        private val studyRepository: StudyRepository
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return StudyWorkspaceViewModel(studyRepository, userId) as T
+            return StudyWorkspaceViewModel(studyRepository) as T
         }
     }
 }
